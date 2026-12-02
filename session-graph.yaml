@@ -1,0 +1,27 @@
+# Session Graph: a page app of the user. Copy this file to ~/.air/apps/session-graph.yaml,
+# and graph.html to ~/.air/apps/session-graph/graph.html.
+format: 1
+id: session-graph
+name: Session Graph
+data: [sessions, archive]
+views:
+  main:
+    page: session-graph/graph.html
+    place: toolWindow
+    toolWindow: { anchor: right, title: Session Graph, titleActions: [open-tab, open-window] }
+  tab:
+    page: session-graph/graph.html
+    place: editor
+  window:
+    page: session-graph/graph.html
+    place: window
+    window: { width: 1280, height: 900 }
+actions:
+  - id: open-tab
+    text: Open Session Graph in Editor Tab
+    icon: AllIcons.Actions.OpenNewTab
+    run: { view: tab }
+  - id: open-window
+    text: Open Session Graph in Window
+    icon: AllIcons.Actions.MoveToWindow
+    run: { view: window }

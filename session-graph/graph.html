@@ -1,0 +1,597 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Session Graph</title>
+<style>
+  [hidden] { display: none !important; }
+  .needsYou { --tone: var(--color-text-warning); }
+  .working { --tone: var(--color-text-info); }
+  .error { --tone: var(--color-text-danger); }
+  .unread { --tone: var(--color-text-success); }
+  .done, .draft, .queued { --tone: var(--color-text-secondary); }
+  .muted { color: var(--color-text-secondary); }
+  .glyph { flex: none; color: var(--tone); }
+
+  .head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 16px; margin: 4px 0 10px; }
+  .head h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1.4em; font-weight: 600; }
+  .head .totals { margin-left: auto; }
+  .totals .key + .key::before { content: "·"; margin: 0 6px; }
+
+  #moves { display: grid; grid-template-columns: repeat(auto-fill, minmax(270px, 1fr)); gap: 8px; margin-bottom: 12px; }
+  #moves:empty { display: none; }
+  .move { display: grid; grid-template-columns: 3px minmax(0, 1fr); gap: 0 10px; padding: 8px 10px 8px 0; border-radius: 6px;
+    background: var(--color-background-secondary); cursor: pointer; }
+  .move .stripe { grid-row: 1 / span 4; border-radius: 6px 0 0 6px; background: var(--tone); }
+  .move .top { display: flex; align-items: baseline; gap: 8px; }
+  .move .title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .move .age { margin-left: auto; flex: none; color: var(--tone); }
+  .move .ask { margin: 4px 0 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .move .meta { margin-top: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .move .actions { display: flex; gap: 8px; margin-top: 8px; }
+  .reads { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; }
+  .reads button { display: inline-flex; align-items: center; gap: 5px; max-width: 26em; }
+  .reads .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+  #graph { position: relative; }
+  .axis { position: sticky; top: 0; z-index: 2; height: 1.8em; background: var(--color-background-primary);
+    border-bottom: 1px solid var(--color-border-primary); }
+  .axis span { position: absolute; bottom: 3px; transform: translateX(-50%); white-space: nowrap; }
+  .axis .caption { left: 0; transform: none; }
+  .axis .at-now { transform: translateX(-100%); color: inherit; }
+  .rows { position: relative; }
+  .rows > svg { position: absolute; top: 0; left: var(--label); pointer-events: none; overflow: visible; }
+  .row { position: relative; display: flex; align-items: center; border-radius: 4px; }
+  .row.project { font-weight: 600; gap: 10px; }
+  .row.project .note, .row.section .note, .row.day .note { font-weight: 400; }
+  .row.section { font-weight: 600; gap: 10px; margin-top: 0; border-top: 1px solid var(--color-border-primary); border-radius: 0; }
+  .row.group { gap: 6px; padding-left: 14px; color: var(--color-text-secondary); }
+  .row.group::before { content: ""; width: 3px; height: 60%; border-radius: 2px; background: var(--air-color-accent); opacity: 0.7; }
+  .row.day { gap: 8px; color: var(--color-text-secondary); }
+  .row.session:hover, .row.session.on, .row.session:focus-within { background: var(--color-background-secondary); }
+  .hit { display: grid; grid-template-columns: var(--label) var(--track) minmax(0, 1fr); align-items: center; width: 100%; height: 100%;
+    cursor: pointer; outline: none; border-radius: 4px; }
+  .hit:focus-visible { box-shadow: inset 0 0 0 1.5px var(--air-color-accent); }
+  .name { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 10px 0 4px; }
+  .name .title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .past .name .title { color: var(--color-text-secondary); }
+  .past.unread .name .title, .past.error .name .title { color: inherit; }
+  .chip { flex: none; max-width: 11em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-secondary); font-size: 0.85em; }
+  a.chip { text-decoration: none; }
+  a.chip:hover { text-decoration: underline; }
+  .name .end { margin-left: auto; }
+  .now { display: flex; align-items: baseline; gap: 8px; min-width: 0; padding: 0 8px 0 14px; white-space: nowrap; overflow: hidden; }
+  .now .say { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .needsYou .now .say { color: var(--color-text-warning); }
+  .needsYou .now .more { color: inherit; }
+  .error .now .say { color: var(--color-text-danger); }
+  .past .now .say, .queued .now .say { color: var(--color-text-secondary); }
+  .now .more { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--color-text-secondary); }
+  .now .tail { margin-left: auto; flex: none; color: var(--color-text-secondary); font-size: 0.85em; }
+  .row > button { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); opacity: 0; background: var(--color-background-secondary); }
+  .row:hover > button, .row:focus-within > button { opacity: 1; }
+
+  .grid { stroke: var(--color-border-primary); stroke-dasharray: 1 4; stroke-linecap: round; }
+  .nowline { stroke: var(--color-text-secondary); opacity: 0.6; }
+  .mark { transition: opacity 120ms; }
+  .life { stroke: var(--tone); stroke-width: 1.5; stroke-linecap: round; opacity: 0.45; }
+  .seg { stroke: var(--tone); stroke-width: 4; stroke-linecap: round; }
+  .seg.before { stroke-width: 2.5; opacity: 0.6; }
+  .quiet .seg { opacity: 0.5; }
+  .flow { stroke: var(--color-background-primary); stroke-width: 2; stroke-linecap: round; stroke-dasharray: 1 11; opacity: 0.75; animation: flow 1.2s linear infinite; }
+  .dot { fill: var(--tone); stroke: var(--color-background-primary); stroke-width: 2; }
+  .halo { fill: var(--tone); opacity: 0; transform-box: fill-box; transform-origin: center; animation: pulse 2.4s ease-out infinite; }
+  .hollow { fill: var(--color-background-primary); stroke: var(--tone); stroke-width: 1.5; }
+  .queued .hollow { stroke-dasharray: 2 2; }
+  .cross { stroke: var(--tone); stroke-width: 2; stroke-linecap: round; }
+  .edge { fill: none; stroke: currentColor; opacity: 0.5; transition: opacity 120ms; }
+  .edge.fork { stroke-dasharray: 3 3; }
+  .joint { fill: currentColor; opacity: 0.5; }
+  svg.hot .mark:not(.on) { opacity: 0.3; }
+  svg.hot .edge:not(.on) { opacity: 0.12; }
+  svg.hot .edge.on { opacity: 0.95; }
+  @keyframes flow { to { stroke-dashoffset: -12; } }
+  @keyframes pulse { 0% { opacity: 0.45; transform: scale(1); } 100% { opacity: 0; transform: scale(2.8); } }
+  @media (prefers-reduced-motion: reduce) { .flow, .halo { animation: none !important; } }
+  .legend { margin: 10px 0 4px; }
+</style>
+<div class="head">
+  <h1 id="headline"></h1>
+  <span class="totals muted" id="totals"></span>
+</div>
+<div class="banner banner-error" role="status" id="refusal" hidden></div>
+<div id="moves"></div>
+<p class="muted" id="empty">Waiting for the sessions of the IDE.</p>
+<div id="graph"></div>
+<p class="legend text-small muted" id="legend">A thin line is the life of a session, and a bar is its last turn. The bar of a session that works or waits for you
+  runs to now. Dashed: a fork. Arrow: a chain. Click a session to open it. <kbd>1</kbd>–<kbd>9</kbd> open the cards, <kbd>↑</kbd> <kbd>↓</kbd> move.</p>
+<script>
+const STATES = ["needsYou", "working", "done"];
+const MIN = 60000;
+const HOUR = 60 * MIN;
+const DAY = 24 * HOUR;
+/** The kinds of a session, in the order of how much it asks of the user. The first three are live. */
+const KINDS = ["needsYou", "working", "queued", "error", "unread", "done", "draft"];
+const TICKS = [[MIN, "1m"], [5 * MIN, "5m"], [15 * MIN, "15m"], [HOUR, "1h"], [3 * HOUR, "3h"], [12 * HOUR, "12h"], [DAY, "1d"], [3 * DAY, "3d"],
+  [7 * DAY, "7d"], [30 * DAY, "30d"], [90 * DAY, "90d"], [365 * DAY, "1y"]];
+const view = { hot: null };
+const $ = (id) => document.getElementById(id);
+const esc = (text) => String(text).replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
+const round = (v) => Math.round(v * 10) / 10;
+const plural = (count, one, many) => `${count} ${count === 1 ? one : many}`;
+let current = null;
+
+/** The `/air` object of the IDE, or null before the first data. */
+const hostNow = () => window.air?.host ?? null;
+
+/** Each session of `/air/sessions` by its id: the lists overall and the lists of each project, joined. */
+function joinSessions(sessions) {
+  const byId = new Map();
+  for (const lists of [sessions, ...sessions.projects]) {
+    for (const state of STATES) for (const session of lists[state]) if (!byId.has(session.id)) byId.set(session.id, session);
+  }
+  return byId;
+}
+
+/** The items of `items` by `keyOf`, in the order of their first item: [{key, items}]. */
+function nest(items, keyOf) {
+  const parts = new Map();
+  for (const item of items) {
+    const key = keyOf(item);
+    if (!parts.has(key)) parts.set(key, { key, items: [] });
+    parts.get(key).items.push(item);
+  }
+  return [...parts.values()];
+}
+
+/** The kind of the session `s`: what it asks of the user now. */
+function kindOf(s) {
+  if (s.waitsOn.length > 0) return "queued";
+  if (s.state !== "done") return s.state;
+  if (s.error) return "error";
+  if (s.unread ?? s.activity === "Finished, not read yet") return "unread";
+  return s.activity === "Draft" ? "draft" : "done";
+}
+
+/** The instant of the text `text` in ms, or null for no text, for no instant, and for an instant after `now`. */
+function instant(text, now) {
+  const at = Date.parse(text ?? "");
+  return Number.isFinite(at) && at <= now ? at : null;
+}
+
+/** A span of `ms` as `<1m`, `14m`, `2h 20m` or `4d`. */
+function span(ms) {
+  const minutes = Math.floor(Math.max(0, ms) / MIN);
+  if (minutes < 1) return "<1m";
+  if (minutes < 60) return `${minutes}m`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return minutes % 60 === 0 ? `${hours}h` : `${hours}h ${minutes % 60}m`;
+  return `${Math.floor(hours / 24)}d`;
+}
+
+const ago = (ms) => (ms < MIN ? "just now" : `${span(ms)} ago`);
+
+/** The day of the instant `at` for a reader at `now`: `Today`, `Yesterday`, `Last 7 days` or `Older`. */
+function dayLabel(at, now) {
+  const day = (ms) => { const d = new Date(ms); return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime(); };
+  const days = Math.round((day(now) - day(at)) / DAY);
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days <= 7 ? "Last 7 days" : "Older";
+}
+
+/** The sessions `items` of one family, each parent before the sessions that fork it or follow it: [{s, depth}]. */
+function familyOrder(items) {
+  const ids = new Set(items.map((s) => s.id));
+  const parentOf = (s) => (ids.has(s.forkedFrom) ? s.forkedFrom : s.after.find((id) => ids.has(id)) ?? null);
+  const born = (a, b) => (a.start ?? a.at) - (b.start ?? b.at);
+  const kids = new Map(nest(items, parentOf).map((part) => [part.key, [...part.items].sort(born)]));
+  const out = [];
+  const seen = new Set();
+  const walk = (s, depth) => {
+    if (seen.has(s.id)) return;
+    seen.add(s.id);
+    out.push({ s, depth });
+    for (const kid of kids.get(s.id) ?? []) walk(kid, depth + 1);
+  };
+  for (const root of kids.get(null) ?? []) walk(root, 0);
+  for (const s of items) walk(s, 0);
+  return out;
+}
+
+/**
+ * The graph of `host`, the `/air` object, or null without the sessions. A family is the sessions that forks and chains
+ * join. `live` holds each family with a session that works, waits for the user or waits for a chain, by project and by
+ * group. `past` holds the other sessions, newest first. `cards` are the sessions that ask the user to act, and `reads`
+ * the finished sessions that the user has not read.
+ */
+function graphModel(host) {
+  if (!host?.sessions) return null;
+  const now = Date.parse(host.sessions.updatedAt);
+  const sessions = [...joinSessions(host.sessions).values()].map((s) => {
+    const kind = kindOf(s);
+    const at = Math.min(now, Date.parse(s.updatedAt));
+    return { ...s, kind, live: KINDS.indexOf(kind) < 3, at, start: instant(s.createdAt, at), turn: instant(s.promptedAt, now) };
+  });
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const edges = sessions.flatMap((s) => [
+    ...(byId.has(s.forkedFrom) ? [{ from: s.forkedFrom, to: s.id, kind: "fork" }] : []),
+    ...s.after.filter((id) => byId.has(id)).map((id) => ({ from: id, to: s.id, kind: "after" })),
+  ]);
+  const head = new Map(sessions.map((s) => [s.id, s.id]));
+  const find = (id) => { while (head.get(id) !== id) id = head.get(id); return id; };
+  for (const edge of edges) head.set(find(edge.from), find(edge.to));
+  const liveFamilies = new Set(sessions.filter((s) => s.live).map((s) => find(s.id)));
+  const inLive = sessions.filter((s) => liveFamilies.has(find(s.id)));
+  const rank = (items) => Math.min(...items.map((s) => KINDS.indexOf(s.kind)));
+  const newest = (items) => Math.max(...items.map((s) => s.at));
+  const order = [...new Set([...host.sessions.projects.map((project) => project.name), ...inLive.map((s) => s.project)])];
+  const live = nest(inLive, (s) => s.project).sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key)).map((project) => ({
+    name: project.key,
+    sessions: project.items,
+    groups: nest(project.items, (s) => s.group?.id ?? "").sort((a, b) => (a.key === "") - (b.key === "") || 0).reverse().map((group) => ({
+      name: group.items[0].group?.name ?? "",
+      rows: nest(group.items, (s) => find(s.id)).sort((a, b) => rank(a.items) - rank(b.items) || newest(b.items) - newest(a.items))
+        .flatMap((family) => familyOrder(family.items)),
+    })),
+  }));
+  const kinds = Object.fromEntries(KINDS.map((kind) => [kind, sessions.filter((s) => s.kind === kind)]));
+  return {
+    now, sessions, edges, live, kinds,
+    counts: host.sessions.counts,
+    past: sessions.filter((s) => !liveFamilies.has(find(s.id))).sort((a, b) => b.at - a.at),
+    cards: [...[...kinds.needsYou].sort((a, b) => a.at - b.at), ...[...kinds.error].sort((a, b) => b.at - a.at)],
+    reads: [...kinds.unread].sort((a, b) => b.at - a.at),
+  };
+}
+
+/** What the session `s` does now, as the text of its row. */
+function sayOf(s, model) {
+  const since = model.now - s.at;
+  switch (s.kind) {
+    case "needsYou": return `Waits for you · ${span(since)}`;
+    case "working": {
+      const time = model.now - (s.turn ?? s.at);
+      return `${s.activity}${s.background ? " in background" : ""}${s.turn === null && time < MIN ? "" : ` · ${span(time)}`}`;
+    }
+    case "queued": return `Waits for ${s.waitsOn.map((id) => model.sessions.find((it) => it.id === id)?.title ?? "a session").join(", ")}`;
+    case "error": return `Stopped with an error · ${ago(since)}`;
+    case "unread": return `Finished ${ago(since)} · not read`;
+    case "draft": return `Draft · ${ago(since)}`;
+    default: return `Finished ${ago(since)}`;
+  }
+}
+
+/** The rows of the graph of `model` for the font size `font` in px, each with its height `h` and its top `y`. */
+function graphRows(model, font) {
+  const rows = [];
+  const tell = (items) => [["needsYou", "wait for you"], ["working", "working"], ["queued", "queued"]]
+    .map(([kind, text]) => [items.filter((s) => s.kind === kind).length, text]).filter(([count]) => count > 0)
+    .map(([count, text]) => `${count} ${text === "wait for you" && count === 1 ? "waits for you" : text}`).join(" · ");
+  for (const project of model.live) {
+    rows.push({ type: "project", label: project.name, note: tell(project.sessions), h: font * 2.3 });
+    for (const group of project.groups) {
+      const inGroup = group.name !== "" ? 1 : 0;
+      if (inGroup) rows.push({ type: "group", label: group.name, h: font * 1.7 });
+      for (const { s, depth } of group.rows) rows.push({ type: "session", s, depth: depth + inGroup, past: false, h: font * 2 });
+    }
+  }
+  if (model.past.length > 0) {
+    const shown = model.sessions.filter((s) => s.state === "done").length;
+    const note = model.counts.done > shown ? `${model.counts.done}, the ${shown} newest shown` : String(model.past.length);
+    rows.push({ type: "section", label: "Done", note, h: font * 2.5 });
+    const days = nest(model.past, (s) => dayLabel(s.at, model.now));
+    for (const day of days) {
+      rows.push({ type: "day", label: day.key, note: String(day.items.length), h: font * 1.8 });
+      for (const s of day.items) rows.push({ type: "session", s, depth: 0, past: true, h: font * 1.75 });
+    }
+  }
+  let y = 0;
+  return rows.map((row) => {
+    const h = Math.round(row.h);
+    y += h;
+    return { ...row, h, y: y - h };
+  });
+}
+
+/**
+ * The time scale of a track of `width` px for sessions up to `oldest` ms old. The age of an instant is on a log scale,
+ * so the last hour takes as much room as the days before it, and `now` is the right end.
+ */
+function timeScale(oldest, width) {
+  const tau = 5 * MIN;
+  const from = 10;
+  const now = width - 10;
+  const reach = Math.log1p(Math.max(HOUR, oldest) / tau);
+  const x = (age) => round(now - (now - from) * Math.min(1, Math.log1p(Math.max(0, age) / tau) / reach));
+  const ticks = [];
+  let last = now;
+  for (const [age, label] of TICKS) {
+    const at = x(age);
+    if (age >= Math.max(HOUR, oldest) || at - from < 14) break;
+    if (last - at >= 40) {
+      ticks.push({ x: at, label });
+      last = at;
+    }
+  }
+  return { x, now, ticks, width };
+}
+
+/** The phase of an endless animation of `period` ms, so a render in the middle of a turn does not restart it. */
+const phase = (period) => `animation-delay:-${Math.round(performance.now() % period)}ms`;
+
+/** The ends of the marks of the session `s` on the scale `sc`: where its bar starts, and its first and its last x. */
+function ends(s, sc, now) {
+  const at = sc.x(now - s.at);
+  const life = s.start === null ? null : sc.x(now - s.start);
+  if (s.kind === "queued") return { life: null, bar: sc.now, first: sc.now, last: sc.now };
+  const bar = s.kind === "working" ? sc.x(now - (s.turn ?? s.at)) : s.turn === null || s.turn >= s.at ? at : sc.x(now - s.turn);
+  return { life: life !== null && life < bar ? life : null, bar, at, first: life !== null && life < bar ? life : bar, last: s.live ? sc.now : at };
+}
+
+/** The marks of the session `s` at the height `y`: its life, its last turn, and its state at its end. */
+function markSvg(s, y, sc, now) {
+  const e = ends(s, sc, now);
+  const line = (x1, x2, cls, more = "") => `<line class="${cls}" x1="${x1}" y1="${y}" x2="${x2}" y2="${y}"${more}/>`;
+  let out = e.life === null ? "" : line(e.life, e.bar, "life");
+  if (s.kind === "queued") {
+    out += `<circle class="hollow" cx="${sc.now}" cy="${y}" r="4.5"/>`;
+  } else if (s.live) {
+    if (e.bar < e.at && s.kind === "needsYou") out += line(e.bar, e.at, "seg before working");
+    out += line(s.kind === "needsYou" ? e.at : e.bar, sc.now, "seg");
+    out += s.kind === "working" ? line(e.bar, sc.now, "flow", ` style="${phase(1200)}"`) : `<circle class="halo" cx="${sc.now}" cy="${y}" r="5" style="${phase(2400)}"/>`;
+    out += `<circle class="dot" cx="${sc.now}" cy="${y}" r="5"/>`;
+  } else {
+    if (e.bar < e.at) out += line(e.bar, e.at, "seg before");
+    if (s.kind === "error") {
+      out += `<path class="cross" d="M${e.at - 3.5} ${y - 3.5}l7 7m0 -7l-7 7"/>`;
+    } else if (s.kind === "unread") {
+      out += `<circle class="dot" cx="${e.at}" cy="${y}" r="5"/>`;
+    } else {
+      out += `<circle class="${s.kind === "draft" ? "hollow" : "dot"}" cx="${e.at}" cy="${y}" r="3.5"/>`;
+    }
+  }
+  return `<g class="mark ${s.kind}${s.background ? " quiet" : ""}" data-mark="${esc(s.id)}">${out}</g>`;
+}
+
+/** The edge `edge` between the rows of its two sessions: a fork leaves its parent where the fork starts, a chain runs from the end of a session to the start of the next. */
+function edgeSvg(edge, a, b, sc, now) {
+  const from = ends(a.s, sc, now);
+  const to = ends(b.s, sc, now);
+  const [y1, y2] = [a.y + a.h / 2, b.y + b.h / 2];
+  const data = `data-from="${esc(edge.from)}" data-to="${esc(edge.to)}"`;
+  if (edge.kind === "fork") {
+    const x = to.first;
+    const gap = y2 > y1 ? -7 : 7;
+    return `<path class="edge fork" ${data} d="M${x} ${y1}V${y2 + gap}"/><circle class="joint" cx="${x}" cy="${y1}" r="2"/>`;
+  }
+  const [x1, x2] = [from.last, to.first];
+  const mid = Math.abs(x2 - x1) < 36 ? Math.min(x1, x2) - 28 : (x1 + x2) / 2;
+  const [start, end] = mid < x1 ? [x1 - 7, x2 - 8] : [x1 + 7, x2 - 8];
+  return `<path class="edge after" ${data} d="M${round(start)} ${y1}C${round(mid)} ${y1} ${round(mid)} ${y2} ${round(end)} ${y2}" marker-end="url(#arrow)"/>`;
+}
+
+const GLYPHS = {
+  needsYou: `<path d="M6 1l5 5-5 5-5-5z" fill="currentColor"/>`,
+  working: `<circle cx="6" cy="6" r="4.2" fill="currentColor"/>`,
+  queued: `<circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2 2"/>`,
+  error: `<path d="M2.5 2.5l7 7m0-7l-7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`,
+  unread: `<path d="M1.8 6.4l2.8 2.8 5.6-6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
+  done: `<circle cx="6" cy="6" r="2.2" fill="currentColor"/>`,
+  draft: `<circle cx="6" cy="6" r="3" fill="none" stroke="currentColor" stroke-width="1.5"/>`,
+};
+const glyph = (kind) => `<svg class="glyph ${kind}" width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">${GLYPHS[kind]}</svg>`;
+
+/** The texts of the session row `row`: what it does now, the text of its agent, its cost with its agent, and its chips. */
+function rowTexts(row, model, usual) {
+  const s = row.s;
+  return {
+    say: sayOf(s, model),
+    more: s.live ? s.waiting : "",
+    tail: [s.cost ?? "", s.agent === usual ? "" : s.agent].filter(Boolean).join(" · "),
+    chips: [s.worktree ? `⑂ ${s.worktree}` : "", ...(s.issues ?? []).map((issue) => issue.key), row.past && s.group ? s.group.name : "", row.past ? s.project : ""].filter(Boolean),
+  };
+}
+
+let ruler = null;
+/** The width in px of `text` in the font of the page at `font` px. A window without a canvas counts the characters. */
+function widthOf(text, font) {
+  ruler ??= document.createElement?.("canvas")?.getContext?.("2d") ?? false;
+  if (!ruler) return text.length * font * 0.56;
+  ruler.font = `${font}px ${getComputedStyle(document.body).fontFamily}`;
+  return ruler.measureText(text).width;
+}
+
+/**
+ * The widths of the name column and of the text column for `rows` in a view of `width` px. Each column is as wide as
+ * its longest row asks, within a share of the view, so the track takes the room that the texts leave.
+ */
+function columns(rows, model, usual, width, font) {
+  const small = font * 0.85;
+  let name = 0;
+  let text = 0;
+  for (const row of rows) {
+    if (row.type !== "session") continue;
+    const t = rowTexts(row, model, usual);
+    name = Math.max(name, 4 + row.depth * 16 + 18 + widthOf(row.s.title, font) + t.chips.reduce((sum, chip) => sum + 6 + Math.min(small * 11, widthOf(chip, small)), 0) + 12);
+    text = Math.max(text, 14 + widthOf(t.say, font) + (t.more ? 8 + Math.min(font * 16, widthOf(t.more, font)) : 0) + (t.tail ? 8 + widthOf(t.tail, small) : 0) + 10);
+  }
+  return {
+    label: Math.round(Math.max(150, Math.min(name, width * 0.36))),
+    text: width < 560 ? 0 : Math.round(Math.max(120, Math.min(text, width * 0.36))),
+  };
+}
+
+/** The row of the session of `row`: its name, the room of its marks, and what it does now. */
+function sessionRow(row, model, usual) {
+  const s = row.s;
+  const t = rowTexts(row, model, usual);
+  const say = t.say;
+  const chips = [
+    s.worktree ? `<span class="chip" title="${esc(`Worktree ${s.worktreePath}`)}">⑂ ${esc(s.worktree)}</span>` : "",
+    ...(s.issues ?? []).map((issue) => `<a class="chip" href="${esc(issue.url)}">${esc(issue.key)}</a>`),
+    row.past && s.group ? `<span class="chip">${esc(s.group.name)}</span>` : "",
+    row.past ? `<span class="chip end">${esc(s.project)}</span>` : "",
+  ].join("");
+  const more = t.more ? `<span class="more">${esc(t.more)}</span>` : "";
+  const tail = t.tail;
+  const archive = !s.live && s.kind !== "queued" ? `<button type="button" class="btn-ghost" data-archive="${esc(s.id)}" aria-label="${esc(`Archive: ${s.title}`)}">Archive</button>` : "";
+  return `<div class="row session ${s.kind}${row.past ? " past" : ""}" data-row="${esc(s.id)}" style="height:${row.h}px">`
+    + `<div class="hit" role="button" tabindex="0" data-session="${esc(s.id)}" aria-label="${esc(`${s.title}: ${say}`)}" title="${esc(`${s.title}\n${say}`)}">`
+    + `<span class="name" style="padding-left:${4 + row.depth * 16}px">${glyph(s.kind)}<span class="title">${esc(s.title)}</span>${chips}</span><span></span>`
+    + `<span class="now"><span class="say">${esc(say)}</span>${more}${tail ? `<span class="tail tabular-nums">${esc(tail)}</span>` : ""}</span></div>${archive}</div>`;
+}
+
+/** The graph of `model` in `width` px: the time axis, a row for each session, and the marks and the edges over the rows. */
+function graphHtml(model, width, font) {
+  const rows = graphRows(model, font);
+  // The agent of most sessions goes without saying, so a row names only another agent.
+  const usual = nest(model.sessions, (s) => s.agent).sort((a, b) => b.items.length - a.items.length)[0].key;
+  const { label, text } = columns(rows, model, usual, width, font);
+  const sc = timeScale(Math.max(...model.sessions.map((s) => model.now - (s.start ?? s.at))), Math.max(120, width - label - text));
+  const height = rows.length > 0 ? rows[rows.length - 1].y + rows[rows.length - 1].h : 0;
+  const byId = new Map(rows.filter((row) => row.type === "session").map((row) => [row.s.id, row]));
+  const html = rows.map((row) => (row.type === "session" ? sessionRow(row, model, usual)
+    : `<div class="row ${row.type}" style="height:${row.h}px"><span>${esc(row.label)}</span>${row.note ? `<span class="note muted text-small tabular-nums">${esc(row.note)}</span>` : ""}</div>`));
+  const axis = `<div class="axis text-small muted"><span class="caption">Session</span>`
+    + sc.ticks.map((tick) => `<span class="tabular-nums" style="left:${label + tick.x}px">${tick.label}</span>`).join("")
+    + `<span class="at-now" style="left:${label + sc.now + 4}px">now</span></div>`;
+  const svg = `<svg id="marks" width="${sc.width}" height="${height}" viewBox="0 0 ${sc.width} ${height}" aria-hidden="true">`
+    + `<defs><marker id="arrow" viewBox="0 0 6 6" refX="5" refY="3" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L6 3L0 6z" fill="currentColor"/></marker></defs>`
+    + sc.ticks.map((tick) => `<line class="grid" x1="${tick.x}" y1="0" x2="${tick.x}" y2="${height}"/>`).join("")
+    + `<line class="nowline" x1="${sc.now}" y1="0" x2="${sc.now}" y2="${height}"/>`
+    + model.edges.map((edge) => edgeSvg(edge, byId.get(edge.from), byId.get(edge.to), sc, model.now)).join("")
+    + [...byId.values()].map((row) => markSvg(row.s, row.y + row.h / 2, sc, model.now)).join("") + `</svg>`;
+  return `${axis}<div class="rows" id="rows" style="--label:${label}px;--track:${sc.width}px">${html.join("")}${svg}</div>`;
+}
+
+/** The cards of the sessions that ask the user to act, the one that waits longest first, and the finished sessions to read. */
+function movesHtml(model) {
+  const cards = model.cards.map((s, index) => {
+    const since = model.now - s.at;
+    const meta = [s.project, s.worktree ? `⑂ ${s.worktree}` : "", s.group?.name ?? "", s.agent].filter(Boolean).join(" · ");
+    const archive = s.kind === "error" ? `<button type="button" class="btn-ghost" data-archive="${esc(s.id)}" aria-label="${esc(`Archive: ${s.title}`)}">Archive</button>` : "";
+    return `<div class="move ${s.kind}" data-session="${esc(s.id)}"><div class="stripe"></div>`
+      + `<div class="top">${index < 9 ? `<kbd>${index + 1}</kbd>` : ""}<span class="title">${esc(s.title)}</span>`
+      + `<span class="age text-small tabular-nums">${s.kind === "error" ? esc(ago(since)) : `waits ${esc(span(since))}`}</span></div>`
+      + `<p class="ask">${esc(s.kind === "error" ? "Stopped with an error." : s.waiting || "The agent needs your input.")}</p>`
+      + `<div class="meta muted text-small">${esc(meta)}</div>`
+      + `<div class="actions"><button type="button" data-session="${esc(s.id)}" aria-label="${esc(`Open: ${s.title}`)}">Open</button>${archive}</div></div>`;
+  });
+  const reads = model.reads.length === 0 ? "" : `<div class="reads"><span class="muted">Finished, not read:</span>`
+    + model.reads.map((s) => `<button type="button" class="btn-ghost unread" data-session="${esc(s.id)}">${glyph("unread")}<span class="title">${esc(s.title)}</span>`
+      + `<span class="muted tabular-nums">${esc(span(model.now - s.at))}</span></button>`).join("") + `</div>`;
+  return cards.join("") + reads;
+}
+
+/** The answer of the page: who has the next move. */
+function headlineOf(model) {
+  const { needsYou, working, queued, error, unread } = model.kinds;
+  if (needsYou.length > 0) return { kind: "needsYou", text: needsYou.length === 1 ? "1 session waits for you" : `${needsYou.length} sessions wait for you` };
+  if (error.length > 0) return { kind: "error", text: `${plural(error.length, "session", "sessions")} stopped with an error` };
+  if (unread.length > 0) return { kind: "unread", text: `${plural(unread.length, "finished session", "finished sessions")} to read` };
+  if (working.length + queued.length > 0) return { kind: "working", text: "Nothing waits for you" };
+  return { kind: "done", text: "All sessions are done" };
+}
+
+/** Points out the session `id`, the sessions that it forks or follows, and their edges, or clears the highlight for null. */
+function highlight(id) {
+  view.hot = id;
+  const rows = $("rows");
+  const svg = $("marks");
+  if (!rows || !svg) return;
+  for (const el of rows.querySelectorAll(".on")) el.classList.remove("on");
+  const linked = new Set(id === null ? [] : [id]);
+  for (const edge of svg.querySelectorAll(".edge")) {
+    if (id !== null && (edge.dataset.from === id || edge.dataset.to === id)) {
+      edge.classList.add("on");
+      linked.add(edge.dataset.from).add(edge.dataset.to);
+    }
+  }
+  svg.classList.toggle("hot", linked.size > 1);
+  if (linked.size < 2) return;
+  for (const el of rows.querySelectorAll("[data-row], [data-mark]")) {
+    if (linked.has(el.dataset.row ?? el.dataset.mark)) el.classList.add("on");
+  }
+}
+
+function render() {
+  const model = graphModel(hostNow());
+  current = model;
+  const empty = model === null || model.sessions.length === 0;
+  $("empty").hidden = !empty;
+  $("empty").textContent = model === null ? "Waiting for the sessions of the IDE." : "The IDE has no session.";
+  $("legend").hidden = empty;
+  if (empty) {
+    for (const id of ["headline", "totals", "moves", "graph"]) $(id).innerHTML = "";
+    return;
+  }
+  const font = Number.parseFloat(getComputedStyle(document.body).fontSize) || 13;
+  const answer = headlineOf(model);
+  $("headline").innerHTML = `${glyph(answer.kind)}<span>${esc(answer.text)}</span>`;
+  $("totals").innerHTML = [[model.kinds.working.length, "working"], [model.kinds.queued.length, "queued"], [model.kinds.unread.length, "not read"],
+    [model.counts.done, "done"], [model.counts.projects, model.counts.projects === 1 ? "project" : "projects"]]
+    .filter(([count]) => count > 0).map(([count, text]) => `<span class="key tabular-nums">${count} ${text}</span>`).join("");
+  $("moves").innerHTML = movesHtml(model);
+  const focused = document.activeElement?.closest?.("#graph .hit")?.dataset.session ?? null;
+  $("graph").innerHTML = graphHtml(model, $("graph").clientWidth || 900, font);
+  if (focused !== null) [...$("graph").querySelectorAll(".hit")].find((el) => el.dataset.session === focused)?.focus({ preventScroll: true });
+  highlight(model.sessions.some((s) => s.id === view.hot) ? view.hot : null);
+}
+
+/** Shows the refusal of `result` with the text `failed`, or hides the banner when the IDE accepted the call. */
+function showResult(result, failed) {
+  $("refusal").hidden = result.accepted;
+  $("refusal").innerHTML = result.accepted ? "" : `<span>${failed}: ${esc(result.reason)}</span>`;
+}
+
+const OUTSIDE = { accepted: false, reason: "The page runs outside the IDE." };
+
+async function openSession(id) {
+  showResult(window.air ? await window.air.openSession(id) : OUTSIDE, "The IDE did not open the session");
+}
+
+async function archive(id) {
+  showResult(window.air ? await window.air.archiveSession(id) : OUTSIDE, "The IDE did not archive the session");
+}
+
+const rowOf = (event) => event.target.closest?.("[data-row]") ?? null;
+document.addEventListener("pointerover", (event) => {
+  const row = rowOf(event);
+  if (row !== null && row.dataset.row !== view.hot) highlight(row.dataset.row);
+});
+document.addEventListener("pointerout", (event) => {
+  if (rowOf(event) !== null && !event.relatedTarget?.closest?.("[data-row]")) highlight(null);
+});
+document.addEventListener("focusin", (event) => {
+  const row = rowOf(event);
+  if (row !== null) highlight(row.dataset.row);
+});
+document.addEventListener("click", (event) => {
+  if (event.target.closest("a")) return;
+  const action = event.target.closest("[data-archive]");
+  if (action !== null) {
+    archive(action.getAttribute("data-archive"));
+    return;
+  }
+  const target = event.target.closest("[data-session]");
+  if (target !== null) openSession(target.getAttribute("data-session"));
+});
+document.addEventListener("keydown", (event) => {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const hit = event.target.closest?.(".hit") ?? null;
+  if (hit !== null && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    openSession(hit.getAttribute("data-session"));
+  } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    const hits = [...($("graph").querySelectorAll?.(".hit") ?? [])];
+    const next = hits[hit === null ? 0 : hits.indexOf(hit) + (event.key === "ArrowDown" ? 1 : -1)];
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  } else if (/^[1-9]$/.test(event.key) && !event.target.closest?.("button")) {
+    const card = current?.cards[Number(event.key) - 1];
+    if (card) openSession(card.id);
+  }
+});
+window.addEventListener("airhostchange", render);
+window.addEventListener("resize", render);
+render();
+</script>
